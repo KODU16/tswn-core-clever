@@ -37,6 +37,7 @@
   - `show-boss-picker.js` — 挑战 Boss 下拉菜单（桌面四列、宽 ≤420px 三列网格，复用 Boss 头像与名称提示）
   - `show-clever-score-test.js` / `show-clever-score-worker.js` — `!test!` 交互评分与多组胜率测试（支持 Clever 混合 v3、技能倍率与「评分验证」开关）
   - `show-arena2.js` / `show-arena2-play.js` / `show-arena2-view.js` / `show-arena2.css` — 顶栏「名字竞技场2.0」滑动开关（`role="switch"`）、独立 2.0 回合工作区与执行控制器，复用原版输入框、角色状态表与结构化战报渲染
+  - `show-arena2-score.js` / `show-arena2-score-worker.js` — 2.0 工作区的 `!test!` 固定 10000 场评分与 1000/10000 检查点
   - `show-cooking.js` — 会员制餐厅 122 种烹饪方法长词优先匹配与悬停读音/释义提示
   - `show-live-rate.js` / `show-rate-worker.js` / `show-rate-chart.js` / `show-rate-lines.js` / `show-rate-multi.js` / `show-rate-summary.js` / `show-rate-window.js` / `show-rate-gif.js` — 实时胜率与多队排名后台采样、图表、滑窗与 PNG/GIF 导出
 - 支持 normal / fast / turbo 三种播放速度。
@@ -85,7 +86,7 @@
 
 #### `!test!` 交互评分
 
-在完整回放页的输入框中，将 `!test!` 写在首个非空行，随后输入名字。不支持自定义 seed。
+在完整回放页的输入框中，将 `!test!` 写在首个非空行，随后输入名字。不支持自定义 seed。开启「名字竞技场2.0」后，同一输入改由 2.0 引擎内重算固定 10000 场，只接受单队（普通或强化）评分，暂不提供多队名次统计；检查点仍为 1000 和 10000 场。
 
 | 模式 | 示例（`\n` 表示换行） |
 | --- | --- |

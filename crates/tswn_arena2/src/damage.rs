@@ -21,6 +21,10 @@ pub enum DamageCause {
     Reflection,
     Trap,
     Counter,
+    /// 守护替队友承受的转伤；攻击判定已在原目标处完成。
+    Guard,
+    /// 偏转护盾结束时的能量释放；不按施法判定天气。
+    Armor,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DamageResult {
@@ -42,6 +46,8 @@ pub fn weather_blocks_damage(weather: Option<WeatherKind>, cause: DamageCause, h
         DamageCause::Skill(_) | DamageCause::Reflection | DamageCause::Counter => !skill_can_hit(weather, hostile),
         DamageCause::Trap => false,
         DamageCause::Ongoing => false,
+        DamageCause::Guard => false,
+        DamageCause::Armor => false,
     }
 }
 pub struct DamageRequest {
@@ -62,6 +68,17 @@ pub fn apply(target: &mut Character, request: DamageRequest, weather: Option<Wea
         1
     };
     let attempted = request.amount.max(0).saturating_mul(multiplier);
+    // 偏转护盾先于铁壁与护盾按比例减伤，并记录减免前的全部伤害供结束释放。
+    let armor_active = !direct && request.hostile && target.positive.armor_turns > 0;
+    let armored = if armor_active {
+        let kept = if target.positive.armor_charged { 20 } else { 50 };
+        attempted.saturating_mul(kept) / 100
+    } else {
+        attempted
+    };
+    if armor_active && !weather_evaded && target.hp > 0 {
+        target.positive.armor_accumulated = target.positive.armor_accumulated.saturating_add(attempted);
+    }
     let actual = if weather_evaded || target.hp <= 0 {
         0
     } else {
@@ -69,7 +86,7 @@ pub fn apply(target: &mut Character, request: DamageRequest, weather: Option<Wea
         let defended = if direct {
             attempted
         } else {
-            attempted.saturating_sub(target.positive.iron.max(0)).max(0)
+            armored.saturating_sub(target.positive.iron.max(0)).max(0)
         };
         let absorbed = if direct {
             0

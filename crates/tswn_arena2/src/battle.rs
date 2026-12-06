@@ -15,6 +15,8 @@ pub struct Member {
     pub character: Character,
     pub owner_id: Option<usize>,
     pub minion_kind: Option<String>,
+    /// 召唤物剩余行动次数；`None` 表示永久存活。
+    pub ttl: Option<u8>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Snapshot {
@@ -29,6 +31,8 @@ pub struct Battle {
     pub round: u32,
     pub action_rng: Random,
     pub finished: bool,
+    /// `group_origins[team]` 是该队在建队输入中的下标，评分据此定位受测队伍。
+    pub group_origins: Vec<usize>,
 }
 impl Battle {
     pub fn purify(&mut self, actor: usize, target: usize) -> Result<crate::purify::PurifyOutcome, String> {
@@ -88,9 +92,13 @@ impl Battle {
         } else {
             self.deal_damage_with_events(actor, target, amount, DamageType::Spell, DamageCause::Skill(17), events)?
         };
-        let t = &mut self.members[target].character;
-        let dispelled = damage.actual > 0 && t.positive != PositiveEffects::default();
+        let dispelled = damage.actual > 0 && self.members[target].character.positive != PositiveEffects::default();
         if damage.actual > 0 {
+            // 偏转护盾被净化时立刻结算，随后整组增益一起驱散。
+            if self.members[target].character.positive.armor_turns > 0 {
+                self.release_armor(target, events)?;
+            }
+            let t = &mut self.members[target].character;
             t.positive = PositiveEffects::default();
             t.pending_backstab = None;
         }
@@ -139,7 +147,12 @@ impl Battle {
             .into_iter()
             .map(|group| group.iter().map(|raw| Character::from_name(raw)).collect())
             .collect::<Result<_, _>>()?;
-        let groups = weather::canonical_groups(groups)?;
+        Self::from_characters(groups, seed, max_rounds)
+    }
+
+    /// 直接以已构造的角色建队；调用方可用 `group_origins` 找回自己的分队下标。
+    pub fn from_characters(groups: Vec<Vec<Character>>, seed: &str, max_rounds: u32) -> Result<Self, String> {
+        let (groups, group_origins) = weather::canonical_groups_with_origins(groups)?;
         let plan = WeatherPlan::generate(&groups, seed, max_rounds)?;
         let action_rng = Random::from_material(b"arena2:battle:actions:v1", &weather::battle_material(&groups, seed));
         let members: Vec<Member> = groups
@@ -151,6 +164,7 @@ impl Battle {
                     character,
                     owner_id: None,
                     minion_kind: None,
+                    ttl: None,
                 })
             })
             .collect();
@@ -160,6 +174,7 @@ impl Battle {
             weather_plan: plan,
             round: 1,
             action_rng,
+            group_origins,
         })
     }
     pub fn weather(&self) -> Option<WeatherKind> { self.weather_plan.at(self.round) }
@@ -177,22 +192,42 @@ impl Battle {
         self.round += 1;
         Ok(())
     }
-    fn check_pair(&self, actor: usize, target: usize) -> Result<bool, String> {
+    pub(crate) fn check_pair(&self, actor: usize, target: usize) -> Result<bool, String> {
         self.members.get(actor).ok_or("使用者编号无效")?;
         self.members.get(target).ok_or("目标编号无效")?;
         Ok(self.effective_team(actor) != self.effective_team(target))
     }
     /// 冰冻只消耗受影响角色自己的下一次行动机会。
     pub fn begin_action(&mut self, actor: usize) -> Result<bool, String> {
-        let c = &mut self.members.get_mut(actor).ok_or("使用者编号无效")?.character;
-        c.positive.rage_active = false;
-        if c.hp <= 0 {
+        let (shield_level, shield_value) = {
+            let c = &self.members.get(actor).ok_or("使用者编号无效")?.character;
+            (c.skills.level(skills::SHIELD).unwrap_or(0), c.positive.shield)
+        };
+        let shield_add = if shield_level > 0 && shield_level as i32 >= shield_value {
+            let max = (1 + shield_level as i32 / 3).clamp(1, 255) as usize;
+            Some(self.action_rng.range(max) as i32 + 1)
+        } else {
+            None
+        };
+        let member = self.members.get_mut(actor).ok_or("使用者编号无效")?;
+        member.character.positive.rage_active = false;
+        if member.character.hp <= 0 {
             return Ok(false);
         }
-        if c.frozen_turns > 0 {
-            c.frozen_turns -= 1;
+        if member.character.frozen_turns > 0 {
+            member.character.frozen_turns -= 1;
             return Ok(false);
         }
+        // 召唤物在有限次行动后消散；冰冻不消耗行动次数。
+        if let Some(remaining) = member.ttl {
+            if remaining == 0 {
+                member.character.hp = 0;
+                return Ok(false);
+            }
+            member.ttl = Some(remaining - 1);
+        }
+        let c = &mut member.character;
+        c.charm_cooldown = c.charm_cooldown.saturating_sub(1);
         // 陷阱在下一次实际行动前到期，蓄力陷阱在第三次实际行动前到期。
         c.positive.trap_actions = c.positive.trap_actions.saturating_sub(1);
         if c.positive.trap_actions == 0 {
@@ -201,6 +236,11 @@ impl Battle {
         if c.positive.enraged {
             c.positive.enraged = false;
             c.positive.rage_active = true;
+        }
+        // 隐匿原版在行动前解除，护盾则在本次行动开始时补充。
+        c.positive.hide_bonus = 0;
+        if let Some(add) = shield_add {
+            c.positive.shield += add;
         }
         Ok(true)
     }
@@ -247,7 +287,12 @@ impl Battle {
         } else {
             0
         };
-        let result = damage::apply(
+        let amount = if hostile && actor != target {
+            self.passive_defend(target, amount, cause, events)
+        } else {
+            amount
+        };
+        let mut result = damage::apply(
             &mut self.members[target].character,
             DamageRequest {
                 amount,
@@ -258,10 +303,30 @@ impl Battle {
             },
             weather,
         );
+        let revived = if !result.weather_evaded && result.actual > 0 && self.members[target].character.hp <= 0 {
+            let revived = self.try_reraise(target);
+            if let Some(hp) = revived {
+                result.hp_after = hp;
+            }
+            revived
+        } else {
+            None
+        };
         if result.weather_evaded {
             self.missed(actor, target, events);
         } else {
             self.record_damage(actor, target, &result, cause, events)?;
+        }
+        if let Some(hp) = revived {
+            self.skill_note(target, target, skills::RERAISE, "使用护身符抵挡了一次死亡", "护身符", events);
+            self.note(target, target, format!("回复体力{hp}点"), events);
+        }
+        if result.actual > 0 && !result.weather_evaded {
+            if self.members[target].character.hp > 0 {
+                self.post_damage_passives(target, events);
+            } else if hostile {
+                self.kill_passives(actor, target, events)?;
+            }
         }
         Ok(result)
     }

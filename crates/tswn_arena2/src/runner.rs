@@ -38,13 +38,15 @@ impl Battle {
             .members
             .iter()
             .enumerate()
-            .filter(|(_, m)| m.character.hp > 0 && m.minion_kind.as_deref() != Some("phantom"))
+            .filter(|(_, m)| m.character.hp > 0 && m.minion_kind.is_none())
             .map(|(id, _)| self.effective_team(id));
         let first = teams.next()?;
         teams.all(|team| team == first).then_some(first)
     }
     pub fn is_done(&self) -> bool {
-        self.finished || self.members.iter().all(|m| m.character.hp <= 0) || self.winner_team().is_some()
+        // 召唤物不独立支撑终局：非召唤角色全部倒下即结束，避免只剩召唤物时无目标空转。
+        let players_alive = self.members.iter().any(|m| m.minion_kind.is_none() && m.character.hp > 0);
+        self.finished || !players_alive || self.winner_team().is_some()
     }
     /// 有效速度直接用作抽样权重，加速和迟缓不需要行动点字段。
     pub fn choose_actor(&mut self) -> Option<usize> {
@@ -56,7 +58,7 @@ impl Battle {
                 if c.hp <= 0 {
                     0
                 } else {
-                    let speed = (i64::from(c.attrs[2]) + 160 + i64::from(c.positive.haste_bonus)).clamp(1, 65535);
+                    let speed = (i64::from(c.stat(2)) + 160 + i64::from(c.positive.haste_bonus)).clamp(1, 65535);
                     (if c.negative.slow_turns > 0 { speed / 2 } else { speed }).max(1) as usize
                 }
             })
@@ -123,7 +125,7 @@ impl Battle {
                         for _ in 0..3 {
                             power = power.max(self.power(a, DamageType::Physical));
                         }
-                        self.strike_power(a, t, Some(21), DamageType::Physical, power * 4.0, 0, true, &mut events)?;
+                        self.strike_power(a, t, Some(21), DamageType::Physical, power * 3.2, 0, true, &mut events)?;
                     } else {
                         let targets: Vec<Vec<usize>> = (0..crate::skills::SKILL_CAPACITY)
                             .map(|id| {
@@ -152,7 +154,8 @@ impl Battle {
                     }
                 }
             }
-            self.tick_statuses(a, &before);
+            self.tick_statuses(a, &before, &mut events)?;
+            self.refresh_protect(a);
         }
         let winner_team = self.winner_team();
         let truncated = winner_team.is_none() && self.round >= self.weather_plan.max_rounds;

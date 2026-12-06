@@ -33,34 +33,34 @@ fn trap_is_consumed_once_and_requires_rearming() {
             10
         );
     }
-    assert_eq!(b.members[0].character.hp, 990);
+    assert_eq!(b.members[0].character.hp, 950);
     assert_eq!(b.members[1].character.hp, 880);
     assert_eq!(b.members[1].character.positive.trap_actions, 0);
     assert_eq!(b.members[1].character.positive.trap_damage_multiplier, 0);
     arm(&mut b, 1, false);
     b.deal_damage(0, 1, 10, DamageType::Physical, DamageCause::BasicAttack).unwrap();
-    assert_eq!(b.members[0].character.hp, 980);
+    assert_eq!(b.members[0].character.hp, 900);
     arm(&mut b, 1, false);
     assert!(b.begin_action(1).unwrap());
     b.deal_damage(0, 1, 10, DamageType::Physical, DamageCause::BasicAttack).unwrap();
-    assert_eq!(b.members[0].character.hp, 980);
+    assert_eq!(b.members[0].character.hp, 900);
 }
 #[test]
-fn charged_trap_fires_once_for_triple_actual_damage() {
+fn charged_trap_fires_once_for_nine_times_actual_damage() {
     let mut b = arena(22);
     arm(&mut b, 1, true);
     b.members[1].character.positive.charge = false;
     b.deal_damage(0, 1, 10, DamageType::Physical, DamageCause::BasicAttack).unwrap();
-    assert_eq!(b.members[0].character.hp, 970);
+    assert_eq!(b.members[0].character.hp, 910);
     assert_eq!(b.members[1].character.hp, 990);
     assert_eq!(b.members[1].character.positive.trap_actions, 0);
     b.deal_damage(0, 1, 10, DamageType::Physical, DamageCause::BasicAttack).unwrap();
-    assert_eq!(b.members[0].character.hp, 970);
+    assert_eq!(b.members[0].character.hp, 910);
     let mut lethal = arena(23);
     arm(&mut lethal, 1, true);
     lethal.members[1].character.hp = 7;
     lethal.deal_damage(0, 1, 100, DamageType::Spell, DamageCause::BasicAttack).unwrap();
-    assert_eq!(lethal.members[0].character.hp, 979);
+    assert_eq!(lethal.members[0].character.hp, 937);
     assert_eq!(lethal.members[1].character.hp, 0);
 }
 
@@ -88,7 +88,7 @@ fn fatal_damage_still_triggers_trap_with_actual_lost_hp() {
         .unwrap();
     assert_eq!(r.actual, 13);
     assert_eq!(b.members[1].character.hp, 0);
-    assert_eq!(b.members[0].character.hp, 987);
+    assert_eq!(b.members[0].character.hp, 935);
     assert!(events.iter().any(|e| e.skill == Some(skills::TRAP) && e.text.contains("的陷阱生效")));
 }
 #[test]
@@ -104,7 +104,7 @@ fn trap_echo_is_not_doubled_or_absorbed_twice() {
     b.members[0].character.positive.shield = 999;
     let r = b.deal_damage(0, 1, 10, DamageType::Physical, DamageCause::BasicAttack).unwrap();
     assert_eq!(r.actual, 20);
-    assert_eq!(b.members[0].character.hp, 980);
+    assert_eq!(b.members[0].character.hp, 900);
     assert_eq!(b.members[0].character.positive.shield, 999);
 }
 #[test]
@@ -135,30 +135,38 @@ fn trap_and_counter_both_trigger_for_one_hit() {
 }
 #[test]
 fn enrage_is_consumed_by_one_unfrozen_action_and_can_be_purified() {
-    let mut b = arena(7);
-    b.members[1].character.skills.set_level(skills::ENRAGE, 128);
-    let mut events = Vec::new();
-    b.deal_damage_with_events(0, 1, 1, DamageType::Physical, DamageCause::BasicAttack, &mut events)
-        .unwrap();
-    assert!(b.members[1].character.positive.enraged);
-    assert!(events.iter().any(|e| e.text.ends_with("被激怒")));
-    assert!(events.iter().any(|e| e.text.ends_with("进入愤怒状态")));
-    b.members[1].character.frozen_turns = 1;
-    assert!(!b.begin_action(1).unwrap());
-    assert!(b.members[1].character.positive.enraged);
-    let before = b.members[1].character.clone();
-    assert!(b.begin_action(1).unwrap());
-    assert!(b.members[1].character.is_charged());
-    assert_eq!(b.members[1].character.attack_multiplier(), 3.0);
-    b.tick_statuses(1, &before);
-    assert!(!b.members[1].character.is_charged());
-    assert!(!b.members[1].character.positive.enraged);
+    let mut checked = false;
+    for seed in 0..64 {
+        let mut b = arena(seed);
+        b.members[1].character.skills.set_level(skills::ENRAGE, 255);
+        let mut events = Vec::new();
+        b.deal_damage_with_events(0, 1, 1, DamageType::Physical, DamageCause::BasicAttack, &mut events)
+            .unwrap();
+        if !b.members[1].character.positive.enraged {
+            continue;
+        }
+        assert!(events.iter().any(|e| e.text.ends_with("被激怒")));
+        assert!(events.iter().any(|e| e.text.ends_with("进入愤怒状态")));
+        b.members[1].character.frozen_turns = 1;
+        assert!(!b.begin_action(1).unwrap());
+        assert!(b.members[1].character.positive.enraged);
+        let before = b.members[1].character.clone();
+        assert!(b.begin_action(1).unwrap());
+        assert!(b.members[1].character.is_charged());
+        assert_eq!(b.members[1].character.attack_multiplier(), 3.0);
+        b.tick_statuses(1, &before, &mut Vec::new()).unwrap();
+        assert!(!b.members[1].character.is_charged());
+        assert!(!b.members[1].character.positive.enraged);
+        checked = true;
+        break;
+    }
+    assert!(checked);
     let mut cleared = false;
     for seed in 0..64 {
         let mut c = arena(seed);
         c.members[0].character.skills.set_level(17, 128);
         c.members[0].character.attrs[4] = 200;
-        c.members[1].character.skills.set_level(skills::ENRAGE, 128);
+        c.members[1].character.skills.set_level(skills::ENRAGE, 255);
         let r = c.purify(0, 1).unwrap();
         if r.damage.actual > 0 {
             assert!(!c.members[1].character.positive.enraged);
@@ -180,7 +188,7 @@ fn purification_does_not_prevent_the_trap_from_firing_on_that_hit() {
         let mut events = Vec::new();
         let r = b.purify_with_events(0, 1, &mut events).unwrap();
         if r.damage.actual > 0 {
-            assert_eq!(b.members[0].character.hp, hp - r.damage.actual);
+            assert_eq!(b.members[0].character.hp, hp - r.damage.actual * 5);
             assert!(events.iter().any(|e| e.skill == Some(skills::TRAP)));
             assert_eq!(b.members[1].character.positive.trap_actions, 0);
             hit = true;
@@ -203,7 +211,7 @@ fn assault_recovers_twice_and_survives_purification() {
         }
         let recovery = b.members[1].character.assault_heals.clone();
         assert_eq!(recovery.len(), 1);
-        let amount = lost / 3 + i32::from(lost % 3 != 0);
+        let amount = lost / 5 + i32::from(lost % 5 != 0);
         assert_eq!(recovery[0].amount, amount);
         b.members[0].character.skills.set_level(17, 128);
         b.members[0].character.attrs[4] = 200;
@@ -290,7 +298,7 @@ fn an_existing_trap_still_fires_in_bad_weather_without_recasting() {
             kind: weather,
         }];
         b.deal_damage(0, 1, 10, DamageType::Spell, DamageCause::Ongoing).unwrap();
-        assert_eq!(b.members[0].character.hp, 990);
+        assert_eq!(b.members[0].character.hp, 950);
         assert_eq!(b.members[1].character.hp, 990);
     }
 }

@@ -21,7 +21,7 @@ impl Battle {
                 self.skill_note(a, a, id, "布下陷阱", "陷阱", events);
                 let p = &mut self.members[a].character.positive;
                 p.trap_actions = if charged { 3 } else { 1 };
-                p.trap_damage_multiplier = if charged { 3 } else { 1 };
+                p.trap_damage_multiplier = if charged { 9 } else { 5 };
             }
             skills::PIERCING => {
                 self.skill_note(a, a, id, "发动穿刺", "穿刺", events);
@@ -33,7 +33,7 @@ impl Battle {
                     let Some(target) = self.pick(&pool) else {
                         break;
                     };
-                    let actual = self.strike(a, target, id, DamageType::Physical, 0.18, events)?;
+                    let actual = self.strike(a, target, id, DamageType::Physical, 0.13, events)?;
                     if actual > 0 {
                         let c = &mut self.members[target].character;
                         c.piercing_hits = (c.piercing_hits + 1) % 3;
@@ -61,7 +61,7 @@ impl Battle {
                     } else {
                         DamageType::Spell
                     };
-                    let power = self.power_with_charge(a, kind, false) * 0.7;
+                    let power = self.power_with_charge(a, kind, false) * 0.85;
                     let start = events.len();
                     self.strike_power(a, t, Some(id), kind, power, 0, false, events)?;
                     if flavor == 2 {
@@ -78,9 +78,9 @@ impl Battle {
                 self.skill_note(a, a, id, "发动横斩", "横斩", events);
                 let c = &self.members[t].character;
                 let scale = if i64::from(c.hp) * 2 > i64::from(c.attrs[8]) {
-                    1.3
+                    1.4
                 } else {
-                    1.0
+                    1.1
                 };
                 self.strike(a, t, id, DamageType::Physical, scale, events)?;
             }
@@ -89,13 +89,20 @@ impl Battle {
                 let e = events.last_mut().unwrap();
                 e.secondary_subject = Some(t);
                 e.target = Some(t);
-                let actual = self.strike(a, t, id, DamageType::Physical, 3.0, events)?;
+                let actual = self.strike(a, t, id, DamageType::Physical, 1.75, events)?;
                 if actual > 0 && self.members[t].character.hp > 0 {
                     self.members[t].character.assault_heals.push(DelayedRecovery {
-                        amount: actual / 3 + i32::from(actual % 3 != 0),
+                        amount: actual / 5 + i32::from(actual % 5 != 0),
                         remaining: 2,
                     });
                 }
+            }
+            skills::ARMOR => {
+                self.skill_note(a, a, id, "使用偏转护盾，进入充能状态", "偏转护盾", events);
+                let p = &mut self.members[a].character.positive;
+                p.armor_turns = 2;
+                p.armor_charged = charged;
+                p.armor_accumulated = 0;
             }
             _ => return Err("该新增技能不是主动技能".into()),
         }

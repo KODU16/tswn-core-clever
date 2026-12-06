@@ -41,7 +41,7 @@ impl Battle {
             return Ok(());
         }
         let level = self.members[target].character.skills.level(skills::ENRAGE).unwrap_or(0);
-        if level > 0 && !self.members[target].character.positive.enraged && u32::from(self.action_rng.byte() & 127) < level {
+        if level > 0 && !self.members[target].character.positive.enraged && u32::from(self.action_rng.byte() & 127) < level / 4 {
             self.members[target].character.positive.enraged = true;
             self.skill_note(target, target, skills::ENRAGE, "被激怒", "激怒", events);
             self.skill_note(target, target, skills::ENRAGE, "进入愤怒状态", "愤怒", events);
@@ -64,7 +64,7 @@ impl Battle {
         if level > 0 && u32::from(self.action_rng.byte() & 127) < level {
             self.members[target].character.counter_round = Some(self.round);
             self.skill_note(target, target, skills::COUNTER, "发起反击", "反击", events);
-            let power = self.power(target, DamageType::Physical);
+            let power = self.power(target, DamageType::Physical) * 0.4;
             self.strike_with_cause(
                 target,
                 source,

@@ -9,7 +9,7 @@ use tswn_arena2::{
     combat,
     damage::{DamageCause, DamageType},
     rng::Random,
-    skills, weather,
+    score, skills, weather,
 };
 use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
@@ -82,6 +82,26 @@ impl Arena2Battle {
 /// 返回已注册技能和保留槽，编号不会受 JS 位宽或原版 35 项数组限制。
 #[wasm_bindgen]
 pub fn arena2_skill_catalog() -> WasmResult<JsValue> { dto_to_js(&skills::catalog()) }
+
+/// 2.0 评分会话：固定 10000 场，由调用方分批推进并按检查点读取进度。
+#[wasm_bindgen]
+pub struct Arena2ScoreSession {
+    inner: score::ScoreSession,
+}
+#[wasm_bindgen]
+impl Arena2ScoreSession {
+    /// 接收剥掉 `!test!` 指令后的单队文本；强化只影响陪测 profile。
+    #[wasm_bindgen(constructor)]
+    pub fn new(raw: String, enhanced: bool) -> WasmResult<Arena2ScoreSession> {
+        Ok(Self {
+            inner: score::ScoreSession::new(&raw, enhanced).map_err(invalid_argument)?,
+        })
+    }
+    /// 推进至多 batch 场；完成 10000 场后不再变化。
+    pub fn step(&mut self, batch: usize) -> WasmResult<()> { self.inner.step(batch).map_err(invalid_argument) }
+    pub fn progress(&self) -> WasmResult<JsValue> { dto_to_js(&self.inner.progress()) }
+    pub fn total(&self) -> usize { score::SCORE_TOTAL }
+}
 
 /// 返回固定 70 槽及名字确定的技能熟练度，特殊后缀只作为队名参与生成。
 #[wasm_bindgen]

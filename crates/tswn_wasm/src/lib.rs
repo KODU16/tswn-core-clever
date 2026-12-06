@@ -57,8 +57,8 @@ mod arena2_tests;
 /// 对局会话的 wasm 绑定。
 mod battle;
 pub use arena2::{
-    Arena2Battle, arena2_attribute_order, arena2_name_profile, arena2_sacrifice_preview, arena2_skill_capacity,
-    arena2_skill_catalog, arena2_weather_capacity, arena2_weather_catalog, arena2_weather_schedule,
+    Arena2Battle, Arena2ScoreSession, arena2_attribute_order, arena2_name_profile, arena2_sacrifice_preview,
+    arena2_skill_capacity, arena2_skill_catalog, arena2_weather_capacity, arena2_weather_catalog, arena2_weather_schedule,
 };
 /// tsify 边界转换辅助。
 mod convert;

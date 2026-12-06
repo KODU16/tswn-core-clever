@@ -148,23 +148,35 @@ impl Battle {
             self.missed(actor, target, events);
             return Ok(0);
         }
-        let a = &self.members[actor].character;
-        let t = &self.members[target].character;
-        let accuracy = if kind == DamageType::Spell {
-            a.stat(4) + a.stat(3)
-        } else {
-            a.stat(3)
-        } + accuracy_bonus;
-        let evasion = if kind == DamageType::Spell {
-            t.stat(5) + t.stat(3)
-        } else {
-            t.stat(3)
+        let (accuracy, evasion) = {
+            let a = &self.members[actor].character;
+            let t = &self.members[target].character;
+            let accuracy = if kind == DamageType::Spell {
+                a.stat(4) + a.stat(3)
+            } else {
+                a.stat(3)
+            } + accuracy_bonus;
+            let evasion = if kind == DamageType::Spell {
+                t.stat(5) + t.stat(3)
+            } else {
+                t.stat(3)
+            };
+            (accuracy, evasion)
         };
         if !sure && combat::dodged(accuracy, evasion, &mut self.action_rng) {
             self.missed(actor, target, events);
             return Ok(0);
         }
-        let defense = t.stat(if kind == DamageType::Spell { 5 } else { 1 }) + 64;
+        // 命中后先由守护转移，再由伤害反弹抵消；两者都改写本次伤害。
+        if self.check_pair(actor, target)? {
+            if self.try_guard(actor, target, kind, power, events)? {
+                return Ok(0);
+            }
+            if self.try_reflect(actor, target, cause, kind, power, events)? {
+                return Ok(0);
+            }
+        }
+        let defense = self.members[target].character.stat(if kind == DamageType::Spell { 5 } else { 1 }) + 64;
         let mut amount = (power / f64::from(defense.max(1))).ceil().clamp(0.0, f64::from(i32::MAX)) as i32;
         let curse = &self.members[target].character.negative;
         if curse.curse_chance > 0 && u32::from(self.action_rng.byte()) < curse.curse_chance {
@@ -217,7 +229,21 @@ impl Battle {
                 .into_iter()
                 .filter(|&i| self.members[i].character.hp > c.hp)
                 .collect(),
-            12 => self.candidates(actor, true, true),
+            11 if c.charm_cooldown > 0 => vec![],
+            11 => self
+                .candidates(actor, false, true)
+                .into_iter()
+                .filter(|&i| self.members[i].character.negative.charm_turns == 0)
+                .collect(),
+            12 => self                .candidates(actor, true, true)
+                .into_iter()
+                .filter(|&i| self.members[i].character.positive.haste_turns == 0)
+                .collect(),
+            13 => self
+                .candidates(actor, false, true)
+                .into_iter()
+                .filter(|&i| self.members[i].character.negative.slow_turns == 0)
+                .collect(),
             15 => self
                 .candidates(actor, true, true)
                 .into_iter()
@@ -237,7 +263,9 @@ impl Battle {
             18 if c.positive.iron_turns > 0 => vec![],
             19 if c.is_charged() => vec![],
             20 if c.positive.accumulate => vec![],
-            18..=20 | skills::TRAP => vec![actor],
+            18..=20 => vec![actor],
+            skills::TRAP if c.positive.trap_actions > 0 => vec![],
+            skills::TRAP => vec![actor],
             22 if self
                 .members
                 .iter()
@@ -246,7 +274,16 @@ impl Battle {
                 vec![]
             }
             22..=24 if self.members.len() >= 1024 => vec![],
+            24 if self
+                .members
+                .iter()
+                .any(|m| m.owner_id == Some(actor) && m.minion_kind.as_deref() == Some("phantom") && m.character.hp > 0) =>
+            {
+                vec![]
+            },
             22..=24 => vec![actor],
+            skills::ARMOR if c.positive.armor_turns > 0 => vec![],
+            skills::ARMOR => vec![actor],
             35 if c.hp <= 1 => vec![],
             _ => self.candidates(actor, false, true),
         }

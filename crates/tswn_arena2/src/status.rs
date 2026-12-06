@@ -29,12 +29,21 @@ pub struct NegativeEffects {
 impl Character {
     /// 状态在读取属性时生效，初始名基值保持不变。
     pub fn stat(&self, index: usize) -> i32 {
-        let value = self.attrs[index] as i32;
+        let mut value = self.attrs[index] as i32;
         if index == 4 && self.negative.burn_turns > 0 {
-            value / 2
-        } else {
-            value
+            value /= 2;
         }
+        if self.positive.dying {
+            value += match index {
+                0 | 1 | 3 | 4 | 5 => 50,
+                2 | 6 => 36,
+                _ => 0,
+            };
+        }
+        if self.positive.hide_bonus > 0 && matches!(index, 1 | 3 | 5) {
+            value += self.positive.hide_bonus;
+        }
+        value
     }
     pub fn is_charged(&self) -> bool { self.positive.charge || self.positive.rage_active }
     pub fn attack_multiplier(&self) -> f64 { (if self.is_charged() { 3.0 } else { 1.0 }) * self.unscaled_attack_multiplier() }
@@ -71,41 +80,57 @@ impl Battle {
         Ok(())
     }
     /// 新施加的状态不在同一次行动末尾立刻扣掉一回合。
-    pub fn tick_statuses(&mut self, id: usize, before: &Character) {
-        let c = &mut self.members[id].character;
-        if before.positive.haste_turns > 0 && c.positive.haste_turns <= before.positive.haste_turns {
-            c.positive.haste_turns = c.positive.haste_turns.saturating_sub(1);
+    pub fn tick_statuses(&mut self, id: usize, before: &Character, events: &mut Vec<Event>) -> Result<(), String> {
+        let release = {
+            let c = &mut self.members[id].character;
+            if before.positive.haste_turns > 0 && c.positive.haste_turns <= before.positive.haste_turns {
+                c.positive.haste_turns = c.positive.haste_turns.saturating_sub(1);
+            }
+            if c.positive.haste_turns == 0 {
+                c.positive.haste_bonus = 0;
+            }
+            if before.positive.iron_turns > 0 && c.positive.iron_turns <= before.positive.iron_turns {
+                c.positive.iron_turns = c.positive.iron_turns.saturating_sub(1);
+            }
+            if c.positive.iron_turns == 0 {
+                c.positive.iron = 0;
+            }
+            if before.positive.charge_turns > 0 && c.positive.charge_turns <= before.positive.charge_turns {
+                c.positive.charge_turns = c.positive.charge_turns.saturating_sub(1);
+            }
+            if c.positive.charge_turns == 0 {
+                c.positive.charge = false;
+            }
+            if before.negative.berserk_turns > 0 {
+                c.negative.berserk_turns = c.negative.berserk_turns.saturating_sub(1);
+            }
+            if before.negative.charm_turns > 0 {
+                c.negative.charm_turns = c.negative.charm_turns.saturating_sub(1);
+            }
+            if c.negative.charm_turns == 0 {
+                c.negative.charm_team = None;
+            }
+            if before.negative.slow_turns > 0 {
+                c.negative.slow_turns = c.negative.slow_turns.saturating_sub(1);
+            }
+            if before.negative.burn_turns > 0 {
+                c.negative.burn_turns = c.negative.burn_turns.saturating_sub(1);
+            }
+            c.positive.rage_active = false;
+            // 偏转护盾只按持有者之后的实际行动倒计时；被净化提前清空时不再重复释放。
+            if before.positive.armor_turns > 0
+                && c.positive.armor_turns > 0
+                && c.positive.armor_turns <= before.positive.armor_turns
+            {
+                c.positive.armor_turns -= 1;
+                c.positive.armor_turns == 0
+            } else {
+                false
+            }
+        };
+        if release {
+            self.release_armor(id, events)?;
         }
-        if c.positive.haste_turns == 0 {
-            c.positive.haste_bonus = 0;
-        }
-        if before.positive.iron_turns > 0 && c.positive.iron_turns <= before.positive.iron_turns {
-            c.positive.iron_turns = c.positive.iron_turns.saturating_sub(1);
-        }
-        if c.positive.iron_turns == 0 {
-            c.positive.iron = 0;
-        }
-        if before.positive.charge_turns > 0 && c.positive.charge_turns <= before.positive.charge_turns {
-            c.positive.charge_turns = c.positive.charge_turns.saturating_sub(1);
-        }
-        if c.positive.charge_turns == 0 {
-            c.positive.charge = false;
-        }
-        if before.negative.berserk_turns > 0 {
-            c.negative.berserk_turns = c.negative.berserk_turns.saturating_sub(1);
-        }
-        if before.negative.charm_turns > 0 {
-            c.negative.charm_turns = c.negative.charm_turns.saturating_sub(1);
-        }
-        if c.negative.charm_turns == 0 {
-            c.negative.charm_team = None;
-        }
-        if before.negative.slow_turns > 0 {
-            c.negative.slow_turns = c.negative.slow_turns.saturating_sub(1);
-        }
-        if before.negative.burn_turns > 0 {
-            c.negative.burn_turns = c.negative.burn_turns.saturating_sub(1);
-        }
-        c.positive.rage_active = false;
+        Ok(())
     }
 }

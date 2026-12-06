@@ -59,7 +59,7 @@ fn every_third_piercing_hit_adds_rend_for_the_following_damage() {
         for _ in 0..6 {
             let pool = reference.candidates(0, false, true);
             let t = reference.pick(&pool).unwrap();
-            reference.strike(0, t, skills::PIERCING, DamageType::Physical, 0.18, &mut plain).unwrap();
+            reference.strike(0, t, skills::PIERCING, DamageType::Physical, 0.13, &mut plain).unwrap();
         }
         let base: Vec<_> = plain.iter().filter_map(|e| e.damage).collect();
         for i in 0..6 {
@@ -112,7 +112,7 @@ fn rend_applies_to_all_damage_sources_but_survives_misses_and_zero_damage() {
     assert_eq!(b.members[1].character.negative.rend_stacks, 1);
 }
 #[test]
-fn charged_piercing_uses_three_times_the_eighteen_percent_power() {
+fn charged_piercing_uses_three_times_the_thirteen_percent_power() {
     let mut checked = false;
     for seed in 0..64 {
         let mut b = arena(seed);
@@ -126,7 +126,7 @@ fn charged_piercing_uses_three_times_the_eighteen_percent_power() {
         b.cast_skill(0, 1, skills::PIERCING, &mut events).unwrap();
         let damage = events.iter().find_map(|e| e.damage).unwrap();
         if damage > 0 {
-            assert_eq!(damage, (power * 3.0 * 0.18 / 64.0).ceil() as i32);
+            assert_eq!(damage, (power * 3.0 * 0.13 / 64.0).ceil() as i32);
             checked = true;
             break;
         }
@@ -176,7 +176,7 @@ fn sweep_threshold_is_strictly_above_half_hp_and_charge_is_default() {
         let mut rng_probe = base.clone();
         let power = rng_probe.power(0, DamageType::Physical);
         let mut hit = true;
-        for (hp, charged, scale) in [(5000, false, 1.0), (5001, false, 1.3), (5000, true, 3.0), (5001, true, 3.9)] {
+        for (hp, charged, scale) in [(5000, false, 1.1), (5001, false, 1.4), (5000, true, 3.3), (5001, true, 4.2)] {
             let mut b = base.clone();
             b.members[0].character.skills.set_level(skills::SWEEP, 128);
             b.members[0].character.positive.charge = charged;
@@ -225,4 +225,76 @@ fn six_new_skills_are_name_derived_and_enrage_is_never_an_active_choice() {
     let mut b = arena(1);
     b.members[0].character.skills.set_level(skills::ENRAGE, 128);
     assert!(b.cast_skill(0, 1, skills::ENRAGE, &mut Vec::new()).is_err());
+}
+#[test]
+fn phantom_uses_name_derived_half_hp() {
+    let mut b = arena(3);
+    b.members[0].character.attrs[8] = 1000;
+    b.members[0].character.hp = 1000;
+    b.members[0].character.skills.set_level(24, 128);
+    let mut events = Vec::new();
+    b.spawn_skill(0, 24, &mut events).unwrap();
+    let expected = Character::from_minion_name("a?shadow@red").unwrap();
+    let phantom = &b.members[2];
+    assert_eq!(phantom.minion_kind.as_deref(), Some("phantom"));
+    assert_eq!(phantom.character.attrs[..7], expected.attrs[..7]);
+    assert_eq!(phantom.character.attrs[8], expected.attrs[8] / 2);
+    assert_eq!(phantom.character.hp, phantom.character.attrs[8] as i32);
+    assert!(phantom.character.skills.levels().iter().all(|&level| level == 0));
+}
+
+#[test]
+fn battle_ends_when_only_minions_remain() {
+    let mut b = arena(6);
+    b.members[0].character.skills.set_level(24, 128);
+    b.spawn_skill(0, 24, &mut Vec::new()).unwrap();
+    b.members[0].character.hp = 0;
+    b.members[1].character.hp = 0;
+    assert!(b.is_done());
+    assert_eq!(b.winner_team(), None);
+}
+
+#[test]
+fn summon_uses_name_derived_two_sevenths_and_owner_def_res() {
+    let mut b = arena(4);
+    b.members[0].character.attrs[1] = 77;
+    b.members[0].character.attrs[5] = 88;
+    b.members[0].character.skills.set_level(22, 128);
+    let mut events = Vec::new();
+    b.spawn_skill(0, 22, &mut events).unwrap();
+    let expected = Character::from_minion_name("a?summon@red").unwrap();
+    let summon = &b.members[2].character;
+    assert_eq!(b.members[2].minion_kind.as_deref(), Some("summon"));
+    assert_eq!(summon.attrs[0], 0);
+    assert_eq!(summon.attrs[4], 0);
+    assert_eq!(summon.attrs[1], 77);
+    assert_eq!(summon.attrs[5], 88);
+    assert_eq!(summon.attrs[8], (expected.attrs[8] * 2 / 7).max(1));
+    assert_eq!(summon.hp, summon.attrs[8] as i32);
+    assert!(summon.skills.levels().iter().all(|&level| level == 0));
+}
+
+#[test]
+fn clone_decays_owner_attributes_with_original_coefficient() {
+    const CLONE_ATTR_DECAY: f64 = 0.779_999_971_389_770_5;
+    let mut b = arena(5);
+    b.members[0].character.attrs = [100, 90, 80, 70, 60, 50, 40, 200, 1000];
+    b.members[0].character.hp = 1000;
+    b.members[0].character.skills.set_level(23, 64);
+    let before = b.members[0].character.attrs;
+    let mut events = Vec::new();
+    b.spawn_skill(0, 23, &mut events).unwrap();
+    let owner = &b.members[0].character;
+    let clone = &b.members[2].character;
+    for index in 0..7 {
+        let decayed = ((f64::from(before[index])) * CLONE_ATTR_DECAY).ceil() as u32;
+        assert_eq!(owner.attrs[index], decayed.max(1));
+        assert_eq!(clone.attrs[index], owner.attrs[index]);
+    }
+    assert_eq!(owner.attrs[8], 500);
+    assert_eq!(owner.hp, 500);
+    // 2.0 平衡：分身保留发动前的体力上限与当前体力。
+    assert_eq!(clone.attrs[8], before[8]);
+    assert_eq!(clone.hp, before[8] as i32);
+    assert!(clone.skills.level(23).unwrap() >= 1);
 }

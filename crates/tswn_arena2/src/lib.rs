@@ -1,6 +1,9 @@
 //! 名字竞技场2.0的独立规则入口，不链接原版引擎或任何特殊角色实现。
 pub mod actions;
 pub mod active_skills;
+pub mod armor;
+#[cfg(test)]
+mod armor_skill_tests;
 #[cfg(test)]
 mod attribute_tests;
 pub mod battle;
@@ -11,10 +14,14 @@ mod new_skill_action_tests;
 #[cfg(test)]
 mod new_skill_reaction_tests;
 pub mod new_skills;
+#[cfg(test)]
+mod passive_skill_tests;
+pub mod passives;
 pub mod purify;
 pub mod reactions;
 pub mod rng;
 pub mod runner;
+pub mod score;
 #[cfg(test)]
 mod skill_frequency_tests;
 pub mod skills;
@@ -47,7 +54,59 @@ pub struct PositiveEffects {
     pub trap_damage_multiplier: u8,
     pub enraged: bool,
     pub rage_active: bool,
+    /// 守护：本角色行动后重新选择的保护队友。
+    pub protect_target: Option<usize>,
+    /// 隐匿：受伤后到下次行动前的敏/防/抗加成，0表示未隐匿。
+    pub hide_bonus: i32,
+    /// 垂死：整场一次的全属性上升，净化会打消。
+    pub dying: bool,
+    /// 偏转护盾：剩余的实际行动次数；大于0时减免伤害并累积。
+    pub armor_turns: u8,
+    /// 偏转护盾蓄力：减伤80%，释放倍率4倍。
+    pub armor_charged: bool,
+    /// 偏转护盾累积的减免前伤害。
+    pub armor_accumulated: i32,
 }
+/// 原版特殊队名对名字基串的加强；2.0 只公开 `@!` 的 TestEx，评分陪测另用普通/强化 profile。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameBoost {
+    Test1,
+    Test2,
+    TestEx,
+}
+
+/// 与 tswn `namerena/build.rs` 的特殊队名基串变换保持一致。
+fn apply_name_boost(base: &mut [u8; 128], boost: NameBoost) {
+    match boost {
+        NameBoost::Test1 => {
+            for value in &mut base[..50] {
+                if *value < 12 {
+                    *value = 63 - *value;
+                }
+            }
+        }
+        NameBoost::Test2 => {
+            for value in &mut base[..50] {
+                if *value < 32 {
+                    *value = 63 - *value;
+                }
+            }
+        }
+        NameBoost::TestEx => {
+            for value in &mut base[6..50] {
+                if *value < 41 {
+                    *value = (*value & 15) + 41;
+                }
+            }
+            for value in &mut base[50..] {
+                if *value < 16 {
+                    *value += 32;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Character {
     pub raw: String,
@@ -64,6 +123,8 @@ pub struct Character {
     pub piercing_hits: u8,
     /// 反击每个全局行动最多成功一次，与一次性陷阱分别结算。
     pub counter_round: Option<u32>,
+    /// 魅惑发动后的自身冷却；大于0时合法目标为空，下次行动改打普通攻击。
+    pub charm_cooldown: u8,
     /// 强袭的后续回血是不可净化的独立结算，不属于正负面状态。
     pub assault_heals: Vec<status::DelayedRecovery>,
     /// 势从智后的下一组三数中位数计算，显示时不缩回36～100。
@@ -97,8 +158,20 @@ impl Character {
             weapon.refresh_delta(&self.attrs);
         }
     }
-    /// 所有后缀仅作为普通队伍字符串参与派生，没有特殊身份或替换表。
-    pub fn from_name(raw: &str) -> Result<Self, String> {
+    /// 除 `@!` 的队伍加强外，其余后缀仅作为普通队伍字符串参与派生；2.0 不恢复 Boss。
+    pub fn from_name(raw: &str) -> Result<Self, String> { Self::from_name_with_boost(raw, None) }
+
+    /// 评分陪测 profile 需要显式指定普通/强化加强；公开入口只把 `@!` 识别为 TestEx。
+    pub fn from_name_with_boost(raw: &str, boost: Option<NameBoost>) -> Result<Self, String> {
+        Self::from_name_impl(raw, boost, true)
+    }
+
+    /// 原版召唤物不继承 `!` / `\x02` 的特殊变换，队伍名即便为 `!` 也只作普通材料。
+    pub(crate) fn from_minion_name(raw: &str) -> Result<Self, String> {
+        Self::from_name_impl(raw, None, false)
+    }
+
+    fn from_name_impl(raw: &str, boost: Option<NameBoost>, team_boost: bool) -> Result<Self, String> {
         let (identity, suffix) = raw.split_once('+').map_or((raw, None), |(identity, suffix)| (identity, Some(suffix)));
         let explicit_team = identity.split_once('@');
         let (name, team) = explicit_team.unwrap_or((identity, identity));
@@ -132,6 +205,10 @@ impl Character {
             }
         }
         debug_assert_eq!(index, 128);
+        let boost = boost.or_else(|| (team_boost && team == "!").then_some(NameBoost::TestEx));
+        if let Some(boost) = boost {
+            apply_name_boost(&mut base, boost);
+        }
         let unarmed_attrs = attributes_from_base(&base);
         let mut build = weapon_name.as_deref().map(weapon::WeaponBuild::new);
         if let Some(weapon) = &mut build {
@@ -153,6 +230,7 @@ impl Character {
             pending_backstab: None,
             piercing_hits: 0,
             counter_round: None,
+            charm_cooldown: 0,
             assault_heals: Vec::new(),
             attrs,
             momentum: attrs[7] as u8,
@@ -197,10 +275,23 @@ mod tests {
         assert!(levels.len() > 5);
     }
     #[test]
-    fn former_special_suffix_is_an_ordinary_team() {
+    fn at_team_strengthens_name_without_registering_a_special_identity() {
         let c = Character::from_name("robot@!").unwrap();
         assert_eq!(c.name, "robot");
         assert_eq!(c.team, "!");
-        assert!(c.attrs[..7].iter().all(|&v| v <= 63));
+        assert!(c.attrs[..7].iter().all(|&value| (41..=63).contains(&value)));
+        assert!(c.momentum >= 179);
+    }
+
+    #[test]
+    fn at_team_boost_changes_names_that_would_otherwise_stay_low() {
+        let mut saw_plain_low = false;
+        for index in 0..256 {
+            let plain = Character::from_name(&format!("boost{index}@team")).unwrap();
+            let boosted = Character::from_name(&format!("boost{index}@!")).unwrap();
+            assert!(boosted.attrs[..7].iter().all(|&value| (41..=63).contains(&value)));
+            saw_plain_low |= plain.attrs[..7].iter().any(|&value| value < 41);
+        }
+        assert!(saw_plain_low);
     }
 }

@@ -21,6 +21,8 @@
 
 - **Clever v3 混合模型与技能储备**：发布 `clever-mixed-v3` 混合策略模型与固定策略 Boss，按原版份额储备技能次数（`skill_reserve`）并支持 WASM 侧通过 `BattleSession.set_clever_skill_multiplier` 设置储备倍率，新增 `clever_model_info` / `clever_policy_logits` 诊断接口；见 [Clever 搜索说明](docs/clever-search.md)。
 - **名字竞技场 2.0 独立规则（`tswn_arena2`）**：新增独立 crate `tswn_arena2`（仅依赖 `serde`，不链接原版 Boss 或特殊角色表），实现 9 项属性（智后接「势」`36..=255` 与 HP 顺延）、70 槽技能容量与无 MP 名字熟练度抽取、物理/法术 `DamageType` 伤害链、1.5 倍威力补偿净化（`purify`）、开局确定性沙尘暴/暴雪天气排程、`runner` 逐回合推进及「舍身攻击」独立结算；WASM 导出 `arena2_skill_capacity` / `arena2_skill_catalog` / `arena2_attribute_order` / `arena2_weather_capacity` / `arena2_weather_catalog` / `arena2_weather_schedule` / `Arena2Battle`（含 `step` / `is_done` / `purify`）/ `arena2_name_profile` / `arena2_sacrifice_preview`，网页端以滑动开关切入 2.0 工作区并复用原版输入框与状态/战报样式（见 [2.0 规则说明](docs/arena2.md)）。
+- **2.0 `@!` 加强回归与新评分**：`@!` 队伍沿用原版 TestEx 基串加强（不恢复 Boss/Boost/Seed 身份）；新增 `tswn_arena2` 的 `ScoreSession`（含 `from_characters` 直接以构造角色开评）与 WASM `Arena2ScoreSession`，在 2.0 引擎内重算固定 10000 场实力评分（普通 `\u{0002}`/强化 `!` 陪测、1000/10000 检查点），2.0 网页输入 `!test!` 后由后台 Worker 展示评分与技能频率，多队名次统计仍由原版入口提供；新增 `examples/skill_score_matrix.rs`、`examples/random_score_distribution.rs`，以及 [单项技能四项评分矩阵](docs/arena2-skill-score-matrix.md) 与 [随机 `@!` 名字四项评分分布](docs/arena2-random-score-distribution.md)。
+- **2.0 被动补齐与偏转护盾（`tswn_arena2`）**：接入 25～34 号全部被动（防御、守护、伤害反弹、护身符、护盾、吞噬、亡灵复活、垂死、隐匿），新增 42 号主动技能「偏转护盾」：开启两回合内按 50%（蓄力 80%）减免敌对伤害并累积，结束或被净化时把累积伤害按 1 倍（蓄力 4 倍）随机均分释放给 1～5 名存活敌人（物理）；同步更新 43 技能四项评分矩阵与规则文档。
 
 ### WASM 网页示例与交互体验
 

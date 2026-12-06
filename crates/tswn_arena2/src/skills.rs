@@ -9,8 +9,19 @@ pub const CHAOS_BOMB: usize = 38;
 pub const SWEEP: usize = 39;
 pub const ENRAGE: usize = 40;
 pub const ASSAULT: usize = 41;
+/// 2.0新增的技能id `armor`：偏转护盾。
+pub const ARMOR: usize = 42;
 pub const COUNTER: usize = 30;
-pub const NAMES: [&str; 42] = [
+pub const DEFEND: usize = 25;
+pub const PROTECT: usize = 26;
+pub const REFLECT: usize = 27;
+pub const RERAISE: usize = 28;
+pub const SHIELD: usize = 29;
+pub const MERGE: usize = 31;
+pub const ZOMBIE: usize = 32;
+pub const DYING: usize = 33;
+pub const HIDE: usize = 34;
+pub const NAMES: [&str; 43] = [
     "火球术",
     "冰冻术",
     "雷击术",
@@ -53,16 +64,19 @@ pub const NAMES: [&str; 42] = [
     "横斩",
     "激怒",
     "强袭",
+    "偏转护盾",
 ];
-/// 当前原版主动技能与舍身攻击均有独立结算；被动槽不参与行动抽选。
-pub fn implemented(id: usize) -> bool { is_active(id) || matches!(id, ENRAGE | COUNTER) }
-pub fn is_active(id: usize) -> bool { id < 25 || id == SACRIFICE || (TRAP..=SWEEP).contains(&id) || id == ASSAULT }
+/// 主动技能与25～34号被动均有独立结算；被动槽不参与行动抽选。
+pub fn implemented(id: usize) -> bool { is_active(id) || (DEFEND..=HIDE).contains(&id) || id == ENRAGE }
+pub fn is_active(id: usize) -> bool {
+    id < 25 || id == SACRIFICE || (TRAP..=SWEEP).contains(&id) || matches!(id, ASSAULT | ARMOR)
+}
 /// 沿用原版攻/魔威力来源；反弹由实际反弹的伤害事件继承类型。
 pub fn damage_type(id: usize) -> Option<crate::damage::DamageType> {
     use crate::damage::DamageType::{Physical, Spell};
     match id {
         0..=5 | 8 | 9 | 10 | 14 | 17 => Some(Spell),
-        6 | 7 | 21 | 30 | 35 | PIERCING | SWEEP | ASSAULT => Some(Physical),
+        6 | 7 | 21 | 30 | 35 | PIERCING | SWEEP | ASSAULT | ARMOR => Some(Physical),
         _ => None,
     }
 }

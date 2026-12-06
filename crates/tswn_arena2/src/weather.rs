@@ -79,7 +79,12 @@ pub struct WeatherPlan {
     pub periods: Vec<WeatherPeriod>,
 }
 /// 只重排输入表示，不拆散或合并队伍；同名重复成员的数量也参与种子。
-pub fn canonical_groups(mut groups: Vec<Vec<Character>>) -> Result<Vec<Vec<Character>>, String> {
+pub fn canonical_groups(groups: Vec<Vec<Character>>) -> Result<Vec<Vec<Character>>, String> {
+    Ok(canonical_groups_with_origins(groups)?.0)
+}
+
+/// 排序结果附带回溯表，`origins[canonical]` 是它在调用方输入中的下标。
+pub fn canonical_groups_with_origins(mut groups: Vec<Vec<Character>>) -> Result<(Vec<Vec<Character>>, Vec<usize>), String> {
     if groups.len() < 2 || groups.iter().any(Vec::is_empty) {
         return Err("至少需要两支非空队伍".into());
     }
@@ -89,8 +94,10 @@ pub fn canonical_groups(mut groups: Vec<Vec<Character>>) -> Result<Vec<Vec<Chara
     for group in &mut groups {
         group.sort_by(|a, b| a.identity_key().cmp(&b.identity_key()));
     }
-    groups.sort_by(|a, b| a.iter().map(Character::identity_key).cmp(b.iter().map(Character::identity_key)));
-    Ok(groups)
+    let mut ordered: Vec<(usize, Vec<Character>)> = groups.into_iter().enumerate().collect();
+    ordered.sort_by(|(_, a), (_, b)| a.iter().map(Character::identity_key).cmp(b.iter().map(Character::identity_key)));
+    let origins = ordered.iter().map(|(origin, _)| *origin).collect();
+    Ok((ordered.into_iter().map(|(_, group)| group).collect(), origins))
 }
 /// 编码层级和长度，避免用换行/@拼接造成不同分队碰撞。
 pub fn battle_material(groups: &[Vec<Character>], seed: &str) -> Vec<u8> {

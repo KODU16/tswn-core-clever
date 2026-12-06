@@ -25,7 +25,7 @@ impl Battle {
         let charged = self.members[a].character.is_charged();
         match id {
             0 => {
-                if self.strike(a, t, id, DamageType::Spell, 1.5, events)? > 0 && self.members[t].character.hp > 0 {
+                if self.strike(a, t, id, DamageType::Spell, 1.35, events)? > 0 && self.members[t].character.hp > 0 {
                     self.members[t].character.negative.burn_turns = 2;
                     self.note(a, t, "魔力暂时降低", events);
                 }
@@ -45,7 +45,7 @@ impl Battle {
                     if self.members[t].character.hp <= 0 || self.members[a].character.hp <= 0 {
                         break;
                     }
-                    let power = self.power(a, DamageType::Spell) * 0.36;
+                    let power = self.power(a, DamageType::Spell) * 0.33;
                     if self.strike_power(a, t, Some(id), DamageType::Spell, power, 100 - hit as i32 * 10, false, events)? == 0 {
                         break;
                     }
@@ -59,21 +59,21 @@ impl Battle {
                     let i = self.action_rng.range_wide(pool.len());
                     targets.push(pool.remove(i));
                 }
-                let scale = 2.44 / (targets.len() as f64 + 0.6);
+                let scale = 2.0 / (targets.len() as f64 + 0.6);
                 for target in targets {
                     self.strike(a, target, id, DamageType::Spell, scale, events)?;
                 }
             }
             4 => {
-                let amount = self.strike(a, t, id, DamageType::Spell, 1.3, events)?;
-                self.heal(a, a, (amount + 1) / 2, events);
+                let amount = self.strike(a, t, id, DamageType::Spell, 1.1, events)?;
+                self.heal(a, a, (amount + 2) / 3, events);
             }
             5 => {
                 let amount = self.strike(a, t, id, DamageType::Spell, 1.0, events)?;
                 if amount > 0 && self.members[t].character.hp > 0 {
                     let n = &mut self.members[t].character.negative;
-                    n.poison = n.poison.max((amount + 3) / 4);
-                    n.poison_turns = n.poison_turns.saturating_add(3);
+                    n.poison = n.poison.max((amount + 4) / 5);
+                    n.poison_turns = n.poison_turns.saturating_add(4);
                     n.poison_owner = Some(a);
                     self.note(a, t, "进入中毒状态", events);
                 }
@@ -92,14 +92,14 @@ impl Battle {
                             break;
                         }
                         if self.members[target].character.hp > 0 {
-                            self.strike(a, target, id, DamageType::Physical, 0.75 - 0.15 * repeat as f64, events)?;
+                            self.strike(a, target, id, DamageType::Physical, 0.44 - 0.08 * repeat as f64, events)?;
                         }
                     }
                 }
             }
             7 => {
                 let mut power = 0.0f64;
-                for scale in [1.15, 1.2, 1.25] {
+                for scale in [1.1, 1.15, 1.2] {
                     power = power.max(self.power(a, DamageType::Physical) * scale);
                 }
                 self.strike_power(a, t, Some(id), DamageType::Physical, power, 0, false, events)?;
@@ -118,12 +118,14 @@ impl Battle {
                     let percent = if charged {
                         c.stat(4) + 50
                     } else {
-                        (c.stat(4) - target.stat(5) / 2) / 2 + 47
+                        (c.stat(4) - target.stat(5) / 2) / 2 + 55
                     }
                     .clamp(0, 99);
                     let remaining = (f64::from(target.hp) * f64::from(100 - percent) / 100.0).ceil() as i32;
                     let amount = target.hp - remaining;
                     self.inflict(a, t, amount, DamageType::Spell, DamageCause::Skill(id), events)?;
+                    // 瘟疫吸取少量生命，避免百分比伤害在临界点直接变成两击必杀。
+                    self.heal(a, a, amount / 2, events);
                 }
             }
             9 => {
@@ -136,7 +138,7 @@ impl Battle {
                             target.stat(5) + target.stat(1) + target.stat(3),
                             &mut self.action_rng,
                         ));
-                self.decay_skill(a, id, 1, 2);
+                self.decay_skill(a, id, 2, 3);
                 if miss {
                     self.missed(a, t, events);
                 } else {
@@ -152,7 +154,7 @@ impl Battle {
                 }
             }
             10 => {
-                if self.strike(a, t, id, DamageType::Spell, 1.0, events)? > 0 && self.members[t].character.hp > 0 {
+                if self.strike(a, t, id, DamageType::Spell, 0.95, events)? > 0 && self.members[t].character.hp > 0 {
                     self.members[t].character.negative.berserk_turns = self.members[t]
                         .character
                         .negative
@@ -164,15 +166,18 @@ impl Battle {
             11 | 13 => {
                 let c = &self.members[a].character;
                 let target = &self.members[t].character;
+                let magic = if id == 11 { c.stat(4) / 3 } else { c.stat(4) };
                 if !self.skill_can_hit(a, t, id)?
-                    || crate::combat::dodged(c.stat(4), target.stat(3) + target.stat(5), &mut self.action_rng)
+                    || crate::combat::dodged(magic, target.stat(3) + target.stat(5), &mut self.action_rng)
+                    || (id == 11 && (self.action_rng.byte() & 1) == 0)
                 {
                     self.missed(a, t, events);
                 } else if id == 11 {
                     let team = self.effective_team(a);
                     let n = &mut self.members[t].character.negative;
                     n.charm_team = Some(team);
-                    n.charm_turns = n.charm_turns.saturating_add(if charged { 4 } else { 2 });
+                    n.charm_turns = n.charm_turns.saturating_add(1);
+                    self.members[a].character.charm_cooldown = 4;
                     self.note(a, t, "进入魅惑状态", events);
                 } else {
                     self.members[t].character.negative.slow_turns =
@@ -182,12 +187,12 @@ impl Battle {
             }
             12 => {
                 let c = &mut self.members[t].character;
-                let base = c.attrs[2] as i32 + 160;
-                c.positive.haste_bonus = base * if charged { 3 } else { 1 };
+                let base = c.stat(2) + 160;
+                c.positive.haste_bonus = base * if charged { 4 } else { 2 };
                 c.positive.haste_turns = if c.positive.haste_turns == 0 {
-                    if charged { 5 } else { 3 }
+                    if charged { 4 } else { 2 }
                 } else {
-                    c.positive.haste_turns.saturating_add(if charged { 4 } else { 2 })
+                    c.positive.haste_turns.saturating_add(if charged { 3 } else { 1 })
                 };
                 self.note(a, t, "进入疾走状态", events);
             }
@@ -196,9 +201,9 @@ impl Battle {
                     let extra = if self.members[t].character.is_charged() { 10 } else { 0 };
                     let n = &mut self.members[t].character.negative;
                     n.curse_chance = if n.curse_chance == 0 {
-                        42 + extra
+                        60 + extra
                     } else {
-                        n.curse_chance.saturating_add(10 + extra)
+                        n.curse_chance.saturating_add(13 + extra)
                     };
                     n.curse_multiplier = n.curse_multiplier.max(2);
                     self.note(a, t, "进入诅咒状态", events);
@@ -215,7 +220,7 @@ impl Battle {
                 }
             }
             16 => {
-                let heal = (self.power(a, DamageType::Spell) / 75.0).ceil() as i32;
+                let heal = (self.power(a, DamageType::Spell) / 60.0).ceil() as i32;
                 self.members[t].character.hp = heal.clamp(1, self.members[t].character.attrs[8] as i32);
                 self.members[t].character.clear_negative();
                 self.note(a, t, "复活了", events);
@@ -230,8 +235,8 @@ impl Battle {
             18 => {
                 let magic = self.members[a].character.stat(4);
                 let p = &mut self.members[a].character.positive;
-                p.iron = 110 + magic + if charged { 240 + magic * 4 } else { 0 };
-                p.iron_turns = if charged { 7 } else { 3 };
+                p.iron = 90 + magic + if charged { 200 + magic * 3 } else { 0 };
+                p.iron_turns = if charged { 5 } else { 2 };
                 self.note(a, a, "防御力大幅上升", events);
             }
             19 => {
@@ -265,73 +270,137 @@ impl Battle {
             .set_level(id, level.saturating_mul(numerator).div_ceil(denominator));
     }
     /// 召唤物拥有独立身份和状态，分身继承技能并衰减，幻影不以存活独自支撑终局。
+    ///
+    /// 属性口径对齐原版 `build_plain_score_minion_blueprint`：
+    /// 使魔按 `{根名}?summon` 重新派生，HP/3 且攻魔归零、防抗继承主人；
+    /// 幻影按 `{根名}?shadow` 派生且 HP 折半；分身从衰减后的主人复制，
+    /// 前七维按 0.78 向上取整、HP 取半。
     pub fn spawn_skill(&mut self, a: usize, id: usize, events: &mut Vec<Event>) -> Result<(), String> {
         if self.members.len() >= 1024 {
             return Err("场上实体数量已达上限".into());
         }
-        let mut child = self.members[a].character.clone();
         let index = self.members.len();
+        let team = self.members[a].character.team.clone();
+        let base = self.minion_base_name(a);
+        let mut child = match id {
+            22 => {
+                let mut child = crate::Character::from_minion_name(&format!("{base}?summon@{team}"))?;
+                let owner = &self.members[a].character;
+                // 原版继承的是主人未装备时的防御/抗性基值，武器加成不带入召唤物。
+                let unarmed = owner.weapon.as_ref().map(|weapon| weapon.base_attrs);
+                let owner_def = unarmed.map_or(owner.attrs[1], |attrs| attrs[1]);
+                let owner_res = unarmed.map_or(owner.attrs[5], |attrs| attrs[5]);
+                child.attrs[0] = 0;
+                child.attrs[1] = owner_def;
+                child.attrs[4] = 0;
+                child.attrs[5] = owner_res;
+                child.attrs[8] = (child.attrs[8].saturating_mul(2) / 7).max(1);
+                child.hp = child.attrs[8] as i32;
+                // 原版使魔只保留固定的火球/爆炸槽，2.0 没有对应内建技能。
+                for skill in 0..skills::SKILL_CAPACITY {
+                    child.skills.set_level(skill, 0);
+                }
+                child
+            }
+            23 => {
+                let charge = self.members[a].character.is_charged();
+                let level = self.members[a].character.skills.level(id).unwrap_or(1);
+                let decay = (u32::from(self.action_rng.byte() & 63) + 64) * level;
+                let next = decay.div_ceil(128).max(1);
+                let owner_hp = self.members[a].character.hp;
+                let owner_max_hp = self.members[a].character.attrs[8];
+                self.members[a].character.skills.set_level(id, next);
+                if !charge {
+                    decay_clone_owner(&mut self.members[a].character);
+                }
+                let mut child = self.members[a].character.clone();
+                child.skills.set_level(id, (f64::from(next).sqrt().ceil() as u32).max(1));
+                // 2.0 平衡：本体照原版承受衰减，分身保留发动前的体力上限与当前体力。
+                child.attrs[8] = owner_max_hp.max(1);
+                child.hp = owner_hp.clamp(1, child.attrs[8] as i32);
+                child
+            }
+            _ => {
+                let mut child = crate::Character::from_minion_name(&format!("{base}?shadow@{team}"))?;
+                child.attrs[8] /= 2;
+                child.hp = child.attrs[8] as i32;
+                for skill in 0..skills::SKILL_CAPACITY {
+                    child.skills.set_level(skill, 0);
+                }
+                self.decay_skill(a, id, 1, 3);
+                child
+            }
+        };
         child.name = format!("{}?{}", child.name, index);
         child.raw = format!("{}@{}", child.name, child.team);
         if let Some(weapon) = &child.weapon {
             child.raw.push('+');
             child.raw.push_str(&weapon.name);
         }
+        child.momentum = child.attrs[7] as u8;
         child.positive = PositiveEffects::default();
         child.negative = NegativeEffects::default();
         child.pending_backstab = None;
         child.frozen_turns = 0;
         child.piercing_hits = 0;
         child.counter_round = None;
+        child.charm_cooldown = 0;
         child.assault_heals.clear();
-        let kind = match id {
-            22 => {
-                child.scale_combat_attrs(1, 2);
-                child.scale_max_hp(1, 2);
-                child.hp = child.attrs[8] as i32;
-                for skill in 0..skills::SKILL_CAPACITY {
-                    child.skills.set_level(skill, 0);
-                }
-                "summon"
-            }
-            23 => {
-                let charge = self.members[a].character.is_charged();
-                if !charge {
-                    let owner = &mut self.members[a].character;
-                    owner.hp = (owner.hp + 1) / 2;
-                    owner.scale_combat_attrs(3, 4);
-                    child.attrs = owner.attrs;
-                    child.weapon = owner.weapon.clone();
-                    child.hp = owner.hp;
-                }
-                let level = self.members[a].character.skills.level(id).unwrap_or(1);
-                let decay = (u32::from(self.action_rng.byte() & 63) + 64) * level;
-                let next = decay.div_ceil(128).max(1);
-                self.members[a].character.skills.set_level(id, next);
-                child.skills.set_level(id, (f64::from(next).sqrt().ceil() as u32).max(1));
-                "clone"
-            }
-            _ => {
-                child.attrs[8] = 1;
-                if let Some(weapon) = &mut child.weapon {
-                    weapon.base_attrs[8] = 1;
-                    weapon.refresh_delta(&child.attrs);
-                }
-                child.hp = 1;
-                for skill in 0..skills::SKILL_CAPACITY {
-                    child.skills.set_level(skill, 0);
-                }
-                self.decay_skill(a, id, 3, 4);
-                "phantom"
-            }
-        };
         self.members.push(Member {
             team_index: self.effective_team(a),
             character: child,
             owner_id: Some(a),
-            minion_kind: Some(kind.into()),
+            // 使魔与幻影只存在三次自身行动；分身不设时限。
+            ttl: match id { 22 | 24 => Some(2), _ => None },
+            minion_kind: Some(
+                match id {
+                    22 => "summon",
+                    23 => "clone",
+                    _ => "phantom",
+                }
+                .into(),
+            ),
         });
         self.note(a, index, "加入战斗", events);
         Ok(())
+    }
+
+    /// 召唤名以根角色身份为基底：剥掉本层展示用的 `?<下标>`，保留祖先的召唤后缀。
+    fn minion_base_name(&self, a: usize) -> String {
+        let name = &self.members[a].character.name;
+        if self.members[a].minion_kind.is_none() {
+            return name.clone();
+        }
+        let suffix = format!("?{a}");
+        name.strip_suffix(&suffix).unwrap_or(name).to_owned()
+    }
+}
+
+/// 原版 `CloneBuildData::decay_owner`：无武器前七维按 0.78 向上取整、HP 取半，
+/// 武器加成不衰减（分身随后叠回完整武器值）。
+const CLONE_ATTR_DECAY: f64 = 0.779_999_971_389_770_5;
+
+fn decay_clone_owner(character: &mut crate::Character) {
+    let unarmed = character.weapon.as_ref().map(|weapon| weapon.base_attrs);
+    for index in 0..7 {
+        let base = unarmed.map_or(character.attrs[index], |attrs| attrs[index]);
+        let decayed = ((f64::from(base)) * CLONE_ATTR_DECAY).ceil() as u32;
+        let bonus = character.attrs[index] as i32 - base as i32;
+        character.attrs[index] = (decayed as i32 + bonus).max(1) as u32;
+        if let Some(weapon) = &mut character.weapon {
+            weapon.base_attrs[index] = decayed.max(1);
+        }
+    }
+    let base_hp = unarmed.map_or(character.attrs[8], |attrs| attrs[8]);
+    let decayed_hp = ((f64::from(base_hp)) * 0.5).ceil() as u32;
+    let hp_bonus = character.attrs[8] as i32 - base_hp as i32;
+    character.attrs[8] = (decayed_hp as i32 + hp_bonus).max(1) as u32;
+    if let Some(weapon) = &mut character.weapon {
+        weapon.base_attrs[8] = decayed_hp.max(1);
+    }
+    character.hp = (((f64::from(character.hp)) * 0.5).ceil() as i32)
+        .clamp(1, character.attrs[8] as i32);
+    if let Some(weapon) = &mut character.weapon {
+        weapon.refresh_delta(&character.attrs);
     }
 }
