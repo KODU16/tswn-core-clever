@@ -248,6 +248,10 @@ pub fn render_icon_b64(icon: &IconResult) -> String {
     format!("data:image/png;base64,{}", base64_encode(&png))
 }
 
+/// 将已绘制的 RGBA 徽章封装为 PNG data URL，供独立样式复用编码器。
+#[cfg(feature = "png_render")]
+pub fn render_rgba_b64(pixels: &[u8]) -> String { format!("data:image/png;base64,{}", base64_encode(&encode_rgba_png(pixels))) }
+
 /// 便捷包装器: 通过玩家名称渲染 → PNG 字节。
 #[cfg(feature = "png_render")]
 pub fn render_icon_png_from_name(name: &str) -> Vec<u8> { encode_rgba_png(&render_icon_vec_from_name(name)) }

@@ -52,6 +52,8 @@
 
 /// 2.0 独立接口不复用原版角色或技能编号上限。
 mod arena2;
+/// 2.0 专用规则纹样与固定灰色外框。
+mod arena2_icon;
 #[cfg(test)]
 mod arena2_tests;
 /// 对局会话的 wasm 绑定。
@@ -141,14 +143,9 @@ pub fn name_to_png_base64(name: String) -> String {
     tswn_core::namerena::icon_render::render_icon_b64_from_name(&name)
 }
 
-/// 2.0只生成普通名字徽章，不识别原版Boss图标。
+/// 2.0 使用规则前景、对称灰色外框和名字决定的随机配色，不识别 Boss 图标。
 #[wasm_bindgen]
-pub fn arena2_name_icon(name: String) -> String {
-    // 装备不改变名字或战队原本的普通徽章。
-    let identity = name.split_once('+').map_or(name.as_str(), |(identity, _)| identity);
-    let icon = tswn_core::namerena::icon::icon_from_raw_name(identity);
-    tswn_core::namerena::icon_render::render_icon_b64(&icon)
-}
+pub fn arena2_name_icon(name: String) -> String { arena2_icon::data_url(&name) }
 
 #[wasm_bindgen]
 /// 返回独立的 PNG 文件字节，JS 侧为字节数组；不含 Base64/data URL 前缀。
