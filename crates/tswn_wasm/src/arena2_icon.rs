@@ -2,73 +2,62 @@
 use tswn_core::{namerena::icon::parse_sglname, rc4::RC4};
 
 const PIXELS: usize = 16 * 16;
-const FOREGROUNDS: usize = 78;
+const FOREGROUNDS: usize = 84;
 const FRAMES: usize = 24;
-// 图库由 scripts/arena2/generate-icon-masks.cjs 生成，所有外框左右对称。
-const MASKS: &[u8; (FOREGROUNDS + FRAMES * 2) * PIXELS] = include_bytes!("arena2_icon_masks.bin");
+const COLORS: usize = 48;
+const PALETTE_OFFSET: usize = (FOREGROUNDS + FRAMES * 2) * PIXELS;
+// 图库由 scripts/arena2/icon-library.json 生成；外框贴四边、左右对称。
+const MASKS: &[u8; PALETTE_OFFSET + COLORS * 3] = include_bytes!("arena2_icon_masks.bin");
 
-/// 保留原版前景数量和重抽规则；只扩充候选图库，并采用成对互补色。
+/// 先选2或3个不同图形，再为每层和背景分配不同的固定色板颜色。
 pub fn rgba(raw: &str) -> Vec<u8> {
+    // 继续使用名字或战队身份生成徽章，装备不改变图标。
     let identity = raw.split_once('+').map_or(raw, |(identity, _)| identity);
     let mut key = vec![0];
     key.extend_from_slice(parse_sglname(identity).as_bytes());
     let rng = RC4::new(&key, 2);
     let values = rng.main_val.map(|n| (((u16::from(n ^ 6)) * 99 + 218) & 255) as u8);
-    let frame = usize::from(values[0]) % FRAMES;
-    let mut pos = 1;
+    let mut pos = 0;
     let mut take = || {
-        let value = values[pos];
+        let value = usize::from(values[pos]);
         pos += 1;
         value
     };
-    let first = usize::from(take()) % FOREGROUNDS;
-    let mut second = usize::from(take()) % FOREGROUNDS;
-    if first == second {
-        second = usize::from(take()) % FOREGROUNDS;
-    }
-    let mut shapes = vec![first, second];
-    if take() < 4 {
-        shapes.push(usize::from(take()) % FOREGROUNDS);
-        if take() < 64 {
-            shapes.push(usize::from(take()) % FOREGROUNDS);
-        }
-    }
-    let mut color = || [take(), take(), take()];
-    let primary = color();
-    let complement = primary.map(|v| 255 - v);
-    let mut colors = vec![primary, complement];
-    if shapes.len() > 2 {
-        let secondary = color();
-        colors.push(secondary);
-        if shapes.len() == 4 {
-            colors.push(secondary.map(|v| 255 - v));
-        }
-    }
+    let count = 2 + take() % 2;
+    let frame = take() % FRAMES;
+    let mut available_shapes: Vec<_> = (0..FOREGROUNDS).collect();
+    let shapes: Vec<_> = (0..count).map(|_| available_shapes.remove(take() % available_shapes.len())).collect();
+    let mut available_colors: Vec<_> = (0..COLORS).collect();
+    let background = color(available_colors.remove(take() % available_colors.len()));
+    let colors: Vec<_> = (0..count)
+        .map(|_| color(available_colors.remove(take() % available_colors.len())))
+        .collect();
     let mut pixels = vec![0; PIXELS * 4];
     for p in 0..PIXELS {
         let alpha = MASKS[(FOREGROUNDS + frame) * PIXELS + p];
         if alpha == 0 {
             continue;
         }
-        // 背景复用第一组互补色，避免引入用户未要求的额外颜色。
-        let mut rgb = complement;
+        let mut rgb = background;
+        // 按抽取顺序覆盖；不因细线、色差或前景被完全遮住而重新抽取。
         for (&shape, color) in shapes.iter().zip(&colors) {
-            blend(&mut rgb, color, MASKS[shape * PIXELS + p]);
+            if MASKS[shape * PIXELS + p] != 0 {
+                rgb = *color;
+            }
         }
-        // 描边恒为原版灰色 #404040，与内部随机配色无关。
-        blend(&mut rgb, &[64; 3], MASKS[(FOREGROUNDS + FRAMES + frame) * PIXELS + p]);
+        if MASKS[(FOREGROUNDS + FRAMES + frame) * PIXELS + p] != 0 {
+            rgb = [64; 3];
+        }
         pixels[p * 4..p * 4 + 3].copy_from_slice(&rgb);
         pixels[p * 4 + 3] = alpha;
     }
     pixels
 }
 
-/// 原版前景精灵可能含半透明像素，保持逐层 source-over 混色。
-fn blend(rgb: &mut [u8; 3], color: &[u8; 3], alpha: u8) {
-    let alpha = u32::from(alpha);
-    for channel in 0..3 {
-        rgb[channel] = ((u32::from(rgb[channel]) * (255 - alpha) + u32::from(color[channel]) * alpha + 127) / 255) as u8;
-    }
+/// 颜色来自固定48色板，不做互补配对或色差筛选。
+fn color(index: usize) -> [u8; 3] {
+    let start = PALETTE_OFFSET + index * 3;
+    [MASKS[start], MASKS[start + 1], MASKS[start + 2]]
 }
 
 /// 将专用徽章封装为浏览器可直接使用的 PNG。
